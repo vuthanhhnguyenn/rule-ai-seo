@@ -1,0 +1,23 @@
+{
+  "name": "seo-tool",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.0"
+  },
+  "scripts": {
+    "build:shared": "npm run build -w @seo/shared",
+    "dev": "npm run build:shared && concurrently -n shared,api,web \"npm run dev -w @seo/shared\" \"npm run dev -w @seo/api\" \"npm run dev -w @seo/web\"",
+    "build": "npm run build:shared && npm run build --workspaces --if-present",
+    "test": "npm run build:shared && npm run test --workspaces --if-present",
+    "lint": "npm run build:shared && npm run lint --workspaces --if-present",
+    "typecheck": "npm run build:shared && npm run typecheck --workspaces --if-present",
+    "tunnel": "node scripts/tunnel.mjs"
+  }
+}
