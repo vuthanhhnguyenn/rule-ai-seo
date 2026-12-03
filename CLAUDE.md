@@ -1,0 +1,109 @@
+# CLAUDE.md
+
+Context cho Claude Code khi làm việc trong repo này. Đọc hết file trước khi code.
+
+## Dự án là gì
+
+Tool SEO nội bộ cho Hupuna (công ty bán bao bì: hộp carton, băng keo, màng PE...). Người dùng là team marketing. Tool đi từ vài từ khóa gốc tới danh sách bài nên viết, rồi tới từng bài viết chuẩn SEO.
+
+- Tool CHỈ hỗ trợ viết bài. KHÔNG đăng bài, KHÔNG ghi gì vào WordPress. Bài được xuất ra để marketing tự dán vào WordPress.
+- Website công ty chạy WordPress + plugin Rank Math.
+- Hiện là dự án cá nhân của một intern, làm để trình bày. Ưu tiên ra được bài viết chuẩn SEO trước, các phần khác sau.
+- Ngôn ngữ nội dung: tiếng Việt. Thị trường: Google Việt Nam (gl=vn, hl=vi).
+
+## Stack
+
+- Frontend: Next.js (App Router) + TypeScript. Deploy Vercel (gói Hobby trong giai đoạn cá nhân).
+- Backend: Nest.js + TypeScript, chạy local trên máy dev.
+- Job queue: BullMQ + Redis. Mọi việc lâu (lấy SERP hàng loạt, đọc trang đối thủ, gọi AI viết bài) chạy dưới dạng job nền, FE theo dõi tiến độ.
+- FE gọi BE qua Cloudflare Tunnel (named tunnel, hostname cố định). BE phải có auth, CORS chỉ mở cho domain FE.
+- Database: chưa chốt. Hỏi trước khi chọn.
+
+## Nguồn dữ liệu
+
+| Nguồn | Dùng để | Cách lấy |
+|---|---|---|
+| WordPress REST API công khai | Danh sách bài, trang, sản phẩm đang có (chống viết trùng, keyword map) | `GET /wp-json/wp/v2/posts`, `/pages`... chỉ đọc, không auth |
+| Trang sản phẩm trên website | Catalog: tên, quy cách, thông số, công dụng | Crawl trang công khai, parse HTML |
+| SERP API (Serper hoặc DataForSEO) | Top 20 Google, autocomplete, People Also Ask, Related Searches | API key, cấu hình qua env |
+| Trang đối thủ | Heading, độ dài, nội dung bài top | Fetch + parse HTML trang công khai |
+| Google Keyword Planner | Lượt tìm ước tính (dạng khoảng) | Người dùng upload file CSV, không bắt buộc |
+| LLM API (Claude hoặc Gemini) | Lọc, phân cụm, phân tích đối thủ, dàn ý, viết, biên tập | API key qua env. Viết lớp adapter để đổi provider dễ |
+
+Không scrape Google trực tiếp (vi phạm ToS, bị chặn). Luôn đi qua SERP API.
+Không dùng Google Search Console, Ahrefs (đã bỏ khỏi phase 1).
+
+## Luồng phase 1: 13 bước, 3 giai đoạn
+
+### A. Nghiên cứu từ khóa
+1. **Chuẩn bị dữ liệu nền**: lấy bài/trang/sản phẩm từ WordPress, crawl trang sản phẩm thành catalog. Lưu lại.
+2. **Thu thập từ khóa**: input 1 đến 5 seed keyword + nhóm sản phẩm. Lấy autocomplete, PAA, related qua SERP API. AI sinh thêm biến thể từ catalog (giá, nơi mua, so sánh, khu vực, quy cách). Gắn volume nếu có file Keyword Planner.
+3. **Lọc** (duyệt tùy chọn): chuẩn hóa không dấu/sai chính tả, bỏ từ chứa tên đối thủ, bỏ volume quá thấp. AI so với catalog để loại từ không liên quan, trả về confidence. UI chỉ cần hiện các từ confidence thấp.
+4. **Phân cụm + intent** (duyệt tùy chọn): lấy top 20 cho mỗi từ, lưu kèm ngày lấy (cache, không gọi lại). Ghi vị trí website công ty nếu có trong top 20. Clustering theo SERP overlap trên top 10:
+   - trùng >= 7 URL: gộp
+   - 4 đến 6: vùng mập mờ, AI quyết dựa trên intent và dạng trang top, ghi lý do
+   - <= 3: tách
+   - Chuẩn hóa URL trước khi so (bỏ query string, trailing slash, http/https, www).
+   - Tránh gộp dây chuyền (A giống B, B giống C nhưng A khác C): chọn head keyword cho mỗi cụm rồi so với head.
+   - AI đặt tên cụm, chọn head keyword, gán intent (informational / commercial / transactional / navigational).
+
+### B. Lập kế hoạch
+5. **Keyword map** (duyệt tùy chọn): mỗi cụm gắn đúng một trang. AI ghép cụm với bài cũ (từ WordPress) kèm lý do, hoặc đề xuất trang mới.
+6. **Chấm ưu tiên**: theo volume, giá trị sản phẩm, vị trí hiện tại (từ bước 4). Cụm đang ở vị trí 5 đến 20 lên đầu. AI viết một dòng lý do mỗi cụm. Người dùng kéo đổi thứ tự, chọn cụm để viết.
+
+### C. Viết bài
+7. **Bắt đầu bài**: chọn cụm (head = từ khóa chính, còn lại = từ khóa phụ) HOẶC gõ thẳng một từ khóa (bỏ qua A, B). Lấy thông số sản phẩm liên quan từ catalog. Cảnh báo nếu WordPress đã có bài tiêu đề gần giống.
+8. **Dữ liệu Google cho bài**: dùng lại cache bước 4 nếu có, không thì gọi SERP API. Xác định kiểu bài (blog hay trang sản phẩm) từ dạng trang top. PAA/related thành từ khóa phụ.
+9. **Đọc đối thủ**: fetch 5 bài top, lấy heading, độ dài. AI tìm: ý bài nào cũng có (bắt buộc), ý chưa ai có (cơ hội), chỗ đối thủ sai.
+10. **Dàn ý** (duyệt tùy chọn): AI đề xuất title, meta description, H2/H3, từ khóa phụ cho từng mục, điểm khác biệt. AI tự soát đủ ý bắt buộc từ bước 9. Trả 3 phương án title.
+11. **Viết bài**: AI viết từng mục theo dàn ý, mỗi lần gửi kèm đúng phần thông số sản phẩm liên quan. Sau đó một lượt AI biên tập: đối chiếu thông số với catalog, đánh dấu câu có số liệu không nguồn, thống nhất giọng văn.
+12. **Kiểm tra onpage**: rule engine (code, không phải AI) chấm checklist bên dưới. Mục fail thì gửi AI viết lại riêng mục đó. AI viết thêm FAQ (từ PAA) và alt ảnh.
+13. **Duyệt và xuất** (BẮT BUỘC có người duyệt): người dùng sửa, duyệt. Xuất HTML giữ heading + title SEO, meta description, focus keyword để dán vào Rank Math. AI đưa vài phương án title/meta và gợi ý ảnh cần chụp.
+
+Hai chế độ chạy: chạy một mạch A tới C (AI tự quyết ở bước 3, 4, 5, 10, lưu lý do), hoặc chỉ chạy C từ bước 7.
+
+## Checklist onpage (bước 12)
+
+- Title 50 đến 60 ký tự, từ khóa chính ở đầu title
+- Meta description khoảng 150 ký tự (120 đến 160), có từ khóa chính
+- Từ khóa chính xuất hiện ở đoạn mở đầu và đoạn kết
+- Có đúng một H1; H2/H3 đúng thứ bậc
+- Ảnh có alt
+- Không chứa từ cấm (danh sách cấu hình được)
+- Không có rule về link trong phase 1
+
+## Quy tắc bắt buộc với AI
+
+- AI KHÔNG được bịa: lượt tìm, giá, cam kết giao hàng, đổi trả, thông số. Các dữ liệu này chỉ lấy từ Keyword Planner, catalog, website. Thiếu thì đánh dấu "cần bổ sung", để trống.
+- Mọi thông số trong bài phải truy được về một bản ghi catalog. Lưu nguồn để bước biên tập kiểm tra.
+- Mọi quyết định tự động của AI (lọc, phân cụm, keyword map, ưu tiên) phải lưu kèm lý do để hiện trên UI.
+- Output của LLM luôn yêu cầu JSON theo schema, validate (ví dụ zod) trước khi dùng. Retry khi parse lỗi.
+- Prompt để trong file riêng (ví dụ `prompts/`), không viết cứng rải rác trong code.
+- Dùng prompt caching / batch khi provider hỗ trợ để giảm chi phí.
+
+## Ngoài phạm vi phase 1 (đừng làm trừ khi được yêu cầu)
+
+- Đăng bài hoặc ghi bất cứ gì vào WordPress
+- Theo dõi thứ hạng hằng tuần, content decay
+- Topical map, sitemap
+- Internal link, backlink, anchor text, rule onpage về link
+- Tự phát hiện và xử lý cannibalization (301, canonical)
+- Google Search Console, Ahrefs
+
+## Thuật ngữ
+
+- Seed keyword / từ khóa gốc: từ người dùng nhập ban đầu
+- Head keyword: từ khóa chính đại diện một cụm
+- SERP: trang kết quả Google; SERP overlap: số URL trùng giữa top 10 của hai từ
+- Cụm (cluster): nhóm từ khóa dùng chung một trang
+- Keyword map: bảng cụm gắn với trang
+- Intent: ý định tìm kiếm
+- PAA: People Also Ask, "Mọi người cũng hỏi"
+- Catalog: dữ liệu sản phẩm thật, nguồn duy nhất cho thông số
+
+## Cách làm việc
+
+- Hỏi trước khi chọn thư viện lớn, database, hoặc thay đổi kiến trúc.
+- Secret (API key) chỉ để trong `.env`, không commit. Có `.env.example`.
+- Làm theo thứ tự ưu tiên: giai đoạn C chạy được với một từ khóa trước, rồi mới tới A và B.
+- Viết test cho phần logic thuần: chuẩn hóa URL, tính SERP overlap, clustering, rule engine onpage.
