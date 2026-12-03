@@ -279,6 +279,14 @@ it("throws naming AUTH_USERS when empty or malformed", () => {
 
 ---
 
+**Amendment (user, during build): login is built but off by default.**
+- Add `src/lib/auth-config.ts`: `isAuthEnabled(env: Record<string,string|undefined>): boolean` (true only for `AUTH_ENABLED === "true"`), `DEFAULT_USER_EMAIL = "local@seo-tool"`, and `currentUserEmail(session: {email:string}|null, env): string | null` (disabled → `env.DEFAULT_USER_EMAIL || DEFAULT_USER_EMAIL`; enabled → `session?.email ?? null`). Test all three branches plus `AUTH_ENABLED` values `undefined`, `"1"`, `"true"`.
+- Middleware/proxy file returns immediately when auth is disabled. `.env.example` sets `AUTH_ENABLED=false`.
+- Task 7: route handler uses `currentUserEmail`; null → 401. Home page shows the logout button only when auth is enabled.
+- Task 8: stop and ask before deploying with auth disabled.
+
+---
+
 ### Task 7: `apps/web` — proxy tới BE + trang chủ demo
 
 **Files:**

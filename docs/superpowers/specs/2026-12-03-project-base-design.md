@@ -75,6 +75,13 @@ Nest.js trên máy dev (apps/api, port 4000)
 - `middleware.ts` chặn mọi trang trừ `/login`; chưa có phiên thì chuyển về `/login`. Có nút đăng xuất.
 - Proxy gửi `x-user-email` từ phiên xuống BE. BE tin header này vì chỉ server Next.js gọi được BE.
 
+**Thay đổi (người dùng quyết khi đang build):** đăng nhập được viết sẵn nhưng **chưa bật**; khi có nhiều người dùng mới tích hợp.
+- Công tắc `AUTH_ENABLED` trong env của web, mặc định tắt. Chỉ giá trị `true` mới bật.
+- Khi tắt: không chặn trang nào, không cần `AUTH_SECRET`/`AUTH_USERS`; proxy gửi `x-user-email` = `DEFAULT_USER_EMAIL` (mặc định `local@seo-tool`) để quy ước "ai sửa" vẫn chạy. Header trang chủ không hiện nút đăng xuất.
+- Khi bật: đúng như các gạch đầu dòng ở trên.
+- Rủi ro: khi tắt mà web đã deploy công khai, ai biết URL Vercel đều gọi được BE qua proxy. Trước khi deploy phải chọn: bật đăng nhập, hoặc bật Vercel Deployment Protection, hoặc chấp nhận rủi ro.
+- Tiêu chí xong base số 1 đổi thành: mở trang chủ (không cần đăng nhập) chạy được demo; bật `AUTH_ENABLED=true` thì luồng đăng nhập hoạt động.
+
 ### 5.2 Bảo vệ BE (người dùng đã duyệt)
 - Người dùng chưa có tên miền trên Cloudflare → dùng **Quick Tunnel** (`cloudflared tunnel --url http://localhost:4000`). Quick Tunnel không gắn được Cloudflare Access, nên phase này **chỉ có lớp API key**. Khi có tên miền: chuyển sang named tunnel + bật Access service token (header `CF-Access-Client-*` đã có sẵn trong proxy, để trống thì không gửi).
 - API key: tối thiểu 32 byte ngẫu nhiên, chỉ nằm ở `apps/api/.env` và env server của Vercel.
