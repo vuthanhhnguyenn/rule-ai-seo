@@ -16,8 +16,10 @@ Tool SEO nội bộ cho Hupuna (công ty bán bao bì: hộp carton, băng keo, 
 - Frontend: Next.js (App Router) + TypeScript. Deploy Vercel (gói Hobby trong giai đoạn cá nhân).
 - Backend: Nest.js + TypeScript, chạy local trên máy dev.
 - Job queue: BullMQ + Redis. Mọi việc lâu (lấy SERP hàng loạt, đọc trang đối thủ, gọi AI viết bài) chạy dưới dạng job nền, FE theo dõi tiến độ.
-- FE gọi BE qua Cloudflare Tunnel (named tunnel, hostname cố định). BE phải có auth, CORS chỉ mở cho domain FE.
-- Database: chưa chốt. Hỏi trước khi chọn.
+- FE gọi BE qua Cloudflare Tunnel. Hiện dùng Quick Tunnel (URL đổi mỗi lần chạy, `npm run tunnel` tự cập nhật Vercel); chuyển sang named tunnel khi có tên miền.
+- Trình duyệt không gọi BE trực tiếp: Next.js proxy ở server (`/api/be/*`). BE tắt CORS, bảo vệ bằng API key.
+- Đăng nhập đã viết sẵn nhưng đang tắt (`AUTH_ENABLED`). Tích hợp khi có nhiều người dùng.
+- Database: SQLite trên máy dev, qua Drizzle. Monorepo npm workspaces: `apps/web`, `apps/api`, `packages/shared`.
 
 ## Nguồn dữ liệu
 
@@ -28,6 +30,7 @@ Tool SEO nội bộ cho Hupuna (công ty bán bao bì: hộp carton, băng keo, 
 | SERP API (Serper hoặc DataForSEO) | Top 20 Google, autocomplete, People Also Ask, Related Searches | API key, cấu hình qua env |
 | Trang đối thủ | Heading, độ dài, nội dung bài top | Fetch + parse HTML trang công khai |
 | Google Keyword Planner | Lượt tìm ước tính (dạng khoảng) | Người dùng upload file CSV, không bắt buộc |
+| Folder chung (chưa làm, spec riêng) | File, tài liệu nội bộ team đẩy vào để tool tham khảo | Đọc thư mục dùng chung |
 | LLM API (Claude hoặc Gemini) | Lọc, phân cụm, phân tích đối thủ, dàn ý, viết, biên tập | API key qua env. Viết lớp adapter để đổi provider dễ |
 
 Không scrape Google trực tiếp (vi phạm ToS, bị chặn). Luôn đi qua SERP API.
@@ -80,6 +83,15 @@ Hai chế độ chạy: chạy một mạch A tới C (AI tự quyết ở bư�
 - Output của LLM luôn yêu cầu JSON theo schema, validate (ví dụ zod) trước khi dùng. Retry khi parse lỗi.
 - Prompt để trong file riêng (ví dụ `prompts/`), không viết cứng rải rác trong code.
 - Dùng prompt caching / batch khi provider hỗ trợ để giảm chi phí.
+
+- Mọi bước có AI phải đi qua bộ RULE: `docs/superpowers/specs/2026-12-03-ai-rules-design.md` (bản nháp, chờ duyệt). Làm feature này sau base, trước giai đoạn C.
+
+## Quy ước sửa kết quả AI
+
+- Mọi kết quả AI đều sửa được: từ khóa, cụm, head keyword, keyword map, thứ tự ưu tiên, dàn ý, bài viết.
+- Lưu cả bản AI gốc (kèm lý do) và bản người sửa, cùng `editedBy`, `editedAt`. Dùng `Editable<T>` và `effective()` từ `@seo/shared`.
+- UI: mục đã sửa có nhãn "đã sửa" và nút quay về bản AI.
+- Chạy lại một bước khi đã có chỉnh sửa: hỏi xác nhận trước khi ghi đè, nói rõ bao nhiêu mục sẽ mất.
 
 ## Ngoài phạm vi phase 1 (đừng làm trừ khi được yêu cầu)
 
