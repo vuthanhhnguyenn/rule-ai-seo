@@ -4,6 +4,7 @@ import { ApiKeyGuard } from './auth/api-key.guard';
 import { ENV, loadEnv } from './config/env';
 import { DbModule } from './db/db.module';
 import { HealthModule } from './health/health.module';
+import { JobsModule } from './jobs/jobs.module';
 import { RedisModule } from './redis/redis.module';
 
 @Global()
@@ -14,7 +15,7 @@ import { RedisModule } from './redis/redis.module';
 class EnvModule {}
 
 @Module({
-  imports: [EnvModule, DbModule, RedisModule, HealthModule],
+  imports: [EnvModule, DbModule, RedisModule, HealthModule, JobsModule],
   providers: [{ provide: APP_GUARD, useClass: ApiKeyGuard }],
 })
 export class AppModule {}
