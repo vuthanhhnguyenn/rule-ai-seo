@@ -1,9 +1,16 @@
 import type { Env } from '../config/env';
 import type { ProviderConfig } from './llm.type';
 
-/** Groq first, OpenRouter second; a provider without key is skipped. Limits sit under each free plan. */
+/** Claude first, then Groq, then OpenRouter; a provider without key is skipped. */
 export function providersFromEnv(env: Env): ProviderConfig[] {
   const all: ProviderConfig[] = [
+    {
+      name: 'claude',
+      baseUrl: env.CLAUDE_BASE_URL,
+      apiKey: env.CLAUDE_API,
+      models: { write: env.CLAUDE_MODEL_WRITE, lite: env.CLAUDE_MODEL_LITE },
+      rpm: 30,
+    },
     {
       name: 'groq',
       baseUrl: 'https://api.groq.com/openai/v1',
@@ -34,7 +41,7 @@ export function providersFromEnv(env: Env): ProviderConfig[] {
   const usable = all.filter((p) => p.apiKey.trim());
   if (usable.length === 0)
     throw new Error(
-      'Chưa có API key AI nào (GROQ_API_KEY hoặc OPENROUTER_API_KEY)',
+      'Chưa có API key AI nào (CLAUDE_API, GROQ_API_KEY hoặc OPENROUTER_API_KEY)',
     );
   return usable;
 }

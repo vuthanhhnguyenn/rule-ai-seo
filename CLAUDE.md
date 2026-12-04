@@ -31,7 +31,7 @@ Tool SEO nội bộ cho Hupuna (công ty bán bao bì: hộp carton, băng keo, 
 | Trang đối thủ | Heading, độ dài, nội dung bài top | Fetch + parse HTML trang công khai |
 | Google Keyword Planner | Lượt tìm ước tính (dạng khoảng) | Người dùng upload file CSV, không bắt buộc |
 | Folder chung (chưa làm, spec riêng) | File, tài liệu nội bộ team đẩy vào để tool tham khảo | Đọc thư mục dùng chung |
-| LLM API (hiện dùng Groq gói free; adapter để đổi provider) | Lọc, phân cụm, phân tích đối thủ, dàn ý, viết, biên tập | API key qua env. Viết lớp adapter để đổi provider dễ |
+| LLM API (hiện dùng Claude Haiku 5.5 qua hhtechapi; adapter để đổi provider) | Lọc, phân cụm, phân tích đối thủ, dàn ý, viết, biên tập | API key qua env. Viết lớp adapter để đổi provider dễ |
 
 Không scrape Google trực tiếp (vi phạm ToS, bị chặn). Luôn đi qua SERP API.
 Không dùng Google Search Console, Ahrefs (đã bỏ khỏi phase 1).
@@ -84,7 +84,7 @@ Hai chế độ chạy: chạy một mạch A tới C (AI tự quyết ở bư�
 - Prompt để trong file riêng (ví dụ `prompts/`), không viết cứng rải rác trong code.
 - Dùng prompt caching / batch khi provider hỗ trợ để giảm chi phí.
 
-- Bộ máy RULE ở `apps/api/src/rules` (luật code, judge, vòng sửa), lớp gọi AI ở `apps/api/src/llm` (chuẩn OpenAI, Groq rồi OpenRouter). Mọi bước có AI phải gọi qua `AiCallService` và `runWithFixes`, prompt để ở `apps/api/prompts/`. Thử bộ rule: `POST /rules/check`. Đo judge: `npm run judge:eval -w @seo/api`.
+- Bộ máy RULE ở `apps/api/src/rules` (luật code, judge, vòng sửa), lớp gọi AI ở `apps/api/src/llm` (Claude kiểu Anthropic qua hhtechapi, dự phòng Groq rồi OpenRouter). Mọi bước có AI phải gọi qua `AiCallService` và `runWithFixes`, prompt để ở `apps/api/prompts/`. Thử bộ rule: `POST /rules/check`. Đo judge: `npm run judge:eval -w @seo/api`.
 - Mọi bước có AI phải đi qua bộ RULE: `docs/superpowers/specs/2026-12-03-ai-rules-design.md` (bản nháp, chờ duyệt). Làm feature này sau base, trước giai đoạn C.
 
 ## Quy ước sửa kết quả AI

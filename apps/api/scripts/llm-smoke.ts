@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs';
 import { z } from 'zod';
 import { loadEnv } from '../src/config/env';
-import { OpenAiCompatProvider } from '../src/llm/openai-compat.provider';
+import { createProvider } from '../src/llm/create-provider';
 import { providersFromEnv } from '../src/llm/providers.config';
 import { toStrictSchema } from '../src/llm/strict-schema';
 
@@ -15,7 +15,7 @@ async function main() {
     for (const tier of ['write', 'lite'] as const) {
       const started = Date.now();
       try {
-        const r = await new OpenAiCompatProvider(cfg).generate({
+        const r = await createProvider(cfg).generate({
           tier,
           system:
             'Bạn viết tiếng Việt có dấu, giọng tự nhiên, xưng "Hupuna", gọi người đọc là "bạn". Chỉ trả JSON.',
