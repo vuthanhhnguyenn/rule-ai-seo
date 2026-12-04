@@ -1,0 +1,109 @@
+import {
+  LlmError,
+  type LlmProvider,
+  type LlmRequest,
+  type LlmResponse,
+  type ProviderConfig,
+} from './llm.type';
+import { RateLimiter } from './rate-limiter';
+
+const MAX_429 = 3;
+const TIMEOUT_MS = 90_000;
+
+type MessagesResponse = {
+  content?: { type: string; input?: unknown }[];
+  stop_reason?: string;
+  usage?: { input_tokens?: number; output_tokens?: number };
+};
+
+/** Anthropic-style /v1/messages. A forced tool call is what makes the JSON follow the schema. */
+export class AnthropicProvider implements LlmProvider {
+  private readonly limiter: RateLimiter;
+
+  constructor(
+    private readonly cfg: ProviderConfig,
+    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly sleep: (ms: number) => Promise<void> = (ms) =>
+      new Promise((r) => setTimeout(r, ms)),
+  ) {
+    this.limiter = new RateLimiter({ rpm: cfg.rpm }, Date.now, sleep);
+  }
+
+  private scrub(text: string): string {
+    return text.split(this.cfg.apiKey).join('***').slice(0, 200);
+  }
+
+  private async post(body: string): Promise<Response> {
+    try {
+      return await this.fetchImpl(`${this.cfg.baseUrl}/v1/messages`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.cfg.apiKey}`,
+          'anthropic-version': '2023-06-01',
+        },
+        body,
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new LlmError('HTTP', `${this.cfg.name}: ${this.scrub(message)}`);
+    }
+  }
+
+  async generate(req: LlmRequest): Promise<LlmResponse> {
+    const model = this.cfg.models[req.tier];
+    const body = JSON.stringify({
+      model,
+      max_tokens: req.maxOutputTokens,
+      temperature: req.temperature,
+      system: req.system,
+      messages: [{ role: 'user', content: req.prompt }],
+      tools: [{ name: req.schemaName, input_schema: req.jsonSchema }],
+      tool_choice: { type: 'tool', name: req.schemaName },
+    });
+
+    for (let attempt = 0; ; attempt++) {
+      await this.limiter.acquire(0);
+      const res = await this.post(body);
+
+      if (res.status === 429) {
+        if (attempt + 1 >= MAX_429)
+          throw new LlmError(
+            'RATE_LIMITED',
+            `${this.cfg.name}: hết hạn mức (429)`,
+          );
+        const after = Number(res.headers.get('retry-after'));
+        await this.sleep(
+          Number.isFinite(after) && after > 0
+            ? after * 1000
+            : 2 ** attempt * 1000,
+        );
+        continue;
+      }
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new LlmError(
+          'HTTP',
+          `${this.cfg.name}: HTTP ${res.status} ${this.scrub(text)}`.trim(),
+        );
+      }
+
+      const data = (await res.json()) as MessagesResponse;
+      if (data.stop_reason === 'max_tokens')
+        throw new LlmError('SCHEMA', `${this.cfg.name}: đầu ra bị cắt cụt`);
+      const input = data.content?.find((c) => c.type === 'tool_use')?.input;
+      if (input === undefined)
+        throw new LlmError(
+          'EMPTY',
+          `${this.cfg.name}: không có nội dung trả về`,
+        );
+      return {
+        text: JSON.stringify(input),
+        model: `${this.cfg.name}/${model}`,
+        inputTokens: data.usage?.input_tokens,
+        outputTokens: data.usage?.output_tokens,
+      };
+    }
+  }
+}

@@ -53,13 +53,14 @@ export const JUDGE_RULES: Record<string, { level: Level; text: string }> = {
     level: 'B',
     text: 'Không câu rút bài học hay giải thích ý nghĩa ở cuối mục hoặc cuối bài.',
   },
+  // ME-02: judge scored 8/10 on golden samples (2026-12-04), warn only until it reaches 90%.
   'WR-43': {
-    level: 'B',
-    text: 'Không đoạn kết thừa: bỏ đoạn cuối mà không mất dữ kiện nào là vi phạm.',
+    level: 'W',
+    text: 'Không đoạn kết thừa: bỏ đoạn cuối mà không mất dữ kiện nào là vi phạm. Tóm lại, chúc, hy vọng, khen chung, lời khuyên chung hay lợi ích mơ hồ không phải dữ kiện. Dữ kiện là thông số, thao tác, điều kiện hoặc cách liên hệ cụ thể.',
   },
   'WR-44': {
     level: 'B',
-    text: 'Không dòng chốt một câu lặp lại ý vừa nói ("Điều này rất quan trọng.").',
+    text: 'Không dòng chốt một câu lặp lại ý vừa nói ("Điều này rất quan trọng."). Câu đứng sau một dữ kiện chỉ để đánh giá hay khen dữ kiện đó mà không thêm thông tin mới là vi phạm, dù ngắn và nằm cùng đoạn.',
   },
   'WR-46': {
     level: 'B',
