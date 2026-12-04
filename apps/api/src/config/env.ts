@@ -5,6 +5,17 @@ const envSchema = z.object({
   API_KEY: z.string().min(32),
   DATABASE_PATH: z.string().default('./data/app.db'),
   REDIS_URL: z.string().default('redis://localhost:6379'),
+  // AI providers, tried in order: Groq, then OpenRouter. Empty key = provider skipped.
+  GROQ_API_KEY: z.string().default(''),
+  OPENROUTER_API_KEY: z.string().default(''),
+  GROQ_MODEL_WRITE: z.string().default('openai/gpt-oss-120b'),
+  GROQ_MODEL_LITE: z.string().default('openai/gpt-oss-20b'),
+  OPENROUTER_MODEL_WRITE: z
+    .string()
+    .default('nvidia/nemotron-3.5-super-vl:free'),
+  OPENROUTER_MODEL_LITE: z
+    .string()
+    .default('nvidia/nemotron-3.5-super-vl:free'),
 });
 
 export type Env = z.infer<typeof envSchema>;

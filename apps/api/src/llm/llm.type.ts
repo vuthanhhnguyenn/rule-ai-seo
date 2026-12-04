@@ -1,0 +1,44 @@
+export type ModelTier = 'write' | 'lite';
+
+export type LlmRequest = {
+  tier: ModelTier;
+  system: string;
+  prompt: string;
+  schemaName: string;
+  jsonSchema: object;
+  temperature: number;
+  maxOutputTokens: number;
+};
+
+export type LlmResponse = {
+  text: string;
+  model: string;
+  inputTokens?: number;
+  outputTokens?: number;
+};
+
+export interface LlmProvider {
+  generate(req: LlmRequest): Promise<LlmResponse>;
+}
+
+export type LlmErrorCode = 'RATE_LIMITED' | 'SCHEMA' | 'EMPTY' | 'HTTP';
+
+export class LlmError extends Error {
+  constructor(
+    readonly code: LlmErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export type ProviderConfig = {
+  name: 'groq' | 'openrouter';
+  baseUrl: string;
+  apiKey: string;
+  models: Record<ModelTier, string>;
+  rpm: number;
+  tpm?: number;
+  rpd?: number;
+  extraBody?: object;
+};

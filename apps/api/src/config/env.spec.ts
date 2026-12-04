@@ -9,6 +9,12 @@ describe('loadEnv', () => {
       API_KEY: key,
       DATABASE_PATH: './data/app.db',
       REDIS_URL: 'redis://localhost:6379',
+      GROQ_API_KEY: '',
+      OPENROUTER_API_KEY: '',
+      GROQ_MODEL_WRITE: 'openai/gpt-oss-120b',
+      GROQ_MODEL_LITE: 'openai/gpt-oss-20b',
+      OPENROUTER_MODEL_WRITE: 'nvidia/nemotron-3.5-super-vl:free',
+      OPENROUTER_MODEL_LITE: 'nvidia/nemotron-3.5-super-vl:free',
     });
   });
 
