@@ -1,0 +1,118 @@
+import { judge, JUDGE_RULES } from './judge';
+
+const TEXT =
+  'Màng PE quấn tay dày 17 µm. Nhìn chung, đây là giải pháp đóng gói rất đáng tiền.';
+const fakeAi = (result: unknown) => {
+  const calls: any[] = [];
+  return {
+    calls,
+    call: async (o: any) => {
+      calls.push(o);
+      if (result instanceof Error) throw result;
+      return result;
+    },
+  } as any;
+};
+
+describe('judge', () => {
+  it('keeps a finding whose quote is in the text, with the spec level', async () => {
+    const ai = fakeAi({
+      findings: [
+        {
+          ruleId: 'WR-42',
+          quote: 'đây là giải pháp đóng gói rất đáng tiền',
+          message: 'rút bài học',
+        },
+      ],
+    });
+    const f = await judge(ai, ['WR-42'], TEXT, [], 'v1');
+    expect(f).toEqual([
+      {
+        ruleId: 'WR-42',
+        level: 'B',
+        quote: 'đây là giải pháp đóng gói rất đáng tiền',
+        message: 'rút bài học',
+      },
+    ]);
+  });
+  it('drops a finding whose quote is not in the text', async () => {
+    const ai = fakeAi({
+      findings: [{ ruleId: 'WR-42', quote: 'câu không hề có', message: 'x' }],
+    });
+    expect(await judge(ai, ['WR-42'], TEXT, [], 'v1')).toEqual([]);
+  });
+  it('drops a quote longer than 20 words', async () => {
+    const long = Array.from({ length: 21 }, () => 'màng').join(' ');
+    const ai = fakeAi({
+      findings: [{ ruleId: 'WR-42', quote: long, message: 'x' }],
+    });
+    expect(await judge(ai, ['WR-42'], long, [], 'v1')).toEqual([]);
+  });
+  it('drops a finding for a rule that was not asked', async () => {
+    const ai = fakeAi({
+      findings: [{ ruleId: 'WR-43', quote: 'Màng PE quấn tay', message: 'x' }],
+    });
+    expect(await judge(ai, ['WR-42'], TEXT, [], 'v1')).toEqual([]);
+  });
+  it('turns a judge failure into CHECK_ERROR for every asked rule', async () => {
+    const f = await judge(
+      fakeAi(new Error('hết lượt')),
+      ['WR-42', 'WR-43'],
+      TEXT,
+      [],
+      'v1',
+    );
+    expect(
+      f.map((x) => [x.ruleId, x.level, x.message.startsWith('CHECK_ERROR')]),
+    ).toEqual([
+      ['WR-42', 'B', true],
+      ['WR-43', 'B', true],
+    ]);
+  });
+  it('rejects an unknown rule id up front', async () => {
+    await expect(
+      judge(fakeAi({ findings: [] }), ['XX-99'], TEXT, [], 'v1'),
+    ).rejects.toThrow(/XX-99/);
+  });
+  it('calls the lite tier at temperature 0 with rules, text and sources as data', async () => {
+    const ai = fakeAi({ findings: [] });
+    await judge(ai, ['WR-42'], TEXT, [{ id: 'c1', text: 'dày 17 µm' }], 'v1');
+    expect(ai.calls[0]).toMatchObject({
+      tier: 'lite',
+      temperature: 0,
+      promptFile: 'judge.md',
+      ruleSetVersion: 'v1',
+    });
+    expect(Object.keys(ai.calls[0].vars).sort()).toEqual([
+      'bai_viet',
+      'luat',
+      'nguon',
+    ]);
+    expect(ai.calls[0].vars.luat).toContain('WR-42');
+  });
+  it('defines every judge rule from the spec', () => {
+    expect(Object.keys(JUDGE_RULES).sort()).toEqual(
+      [
+        'G-04',
+        'G-17',
+        'WR-10',
+        'WR-11',
+        'WR-12',
+        'WR-15',
+        'WR-21',
+        'WR-22',
+        'WR-26',
+        'WR-28',
+        'WR-36',
+        'WR-37',
+        'WR-40',
+        'WR-42',
+        'WR-43',
+        'WR-44',
+        'WR-46',
+        'WR-47',
+      ].sort(),
+    );
+    expect(JUDGE_RULES['WR-21'].level).toBe('H');
+  });
+});
