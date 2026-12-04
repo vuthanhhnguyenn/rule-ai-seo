@@ -1,10 +1,10 @@
-# Bộ máy RULE và lớp gọi Gemini — Implementation Plan
+# Bộ máy RULE và lớp gọi AI (Groq) — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build the rule engine (normalisation, code checks, judge, fix loop, logging) and a rate-limited Gemini adapter, so every later AI step plugs into the same fail-closed pipeline.
+**Goal:** Build the rule engine (normalisation, code checks, judge, fix loop, logging) and a rate-limited LLM adapter for Groq (free plan), so every later AI step plugs into the same fail-closed pipeline.
 
-**Architecture:** Pure TypeScript in `apps/api/src/rules/` (no Nest inside checks) and `apps/api/src/llm/`. Rules are plain objects `{ id, level, enforce, check }` run by a fail-closed runner. Gemini is called with `fetch` (no SDK) using `responseJsonSchema` built from zod; a per-model limiter plus 429 back-off keeps one free key within quota. Step-specific rules (KW, FI, CL, MP, PR, TY, CO, OP, KB, XA) are **out of scope**: each lands with its step's feature plan, using this engine.
+**Architecture:** Pure TypeScript in `apps/api/src/rules/` (no Nest inside checks) and `apps/api/src/llm/`. Rules are plain objects `{ id, level, enforce, check }` run by a fail-closed runner. Groq is OpenAI-compatible: `fetch` (no SDK) to `/openai/v1/chat/completions` with `response_format: { type: 'json_schema', json_schema: { strict: true } }` built from zod. A per-model limiter on requests **and tokens** plus `retry-after` handling keeps one free key within quota. Each task tier maps to a different model, so each tier uses that model's own free quota. The provider interface stays generic so Gemini can be added back later. Step-specific rules (KW, FI, CL, MP, PR, TY, CO, OP, KB, XA) are **out of scope**: each lands with its step's feature plan, using this engine.
 
 **Tech Stack:** existing Nest 11, zod 4 (`z.toJSONSchema`), Drizzle/SQLite, Jest. No new dependency.
 
@@ -16,8 +16,11 @@
 - Text is NFC-normalised before any check; "từ" = whitespace-separated syllable; numbers normalised (`0,5`=`0.5`, no space before unit, `micron`=`µm`=`micromet`).
 - Rule ids are stable; never renumber. Levels: `H` (never skippable), `B`, `W`.
 - Voice is fixed: self = "Hupuna", reader = "bạn".
-- Gemini: `GEMINI_API_KEY` from env, one key only (no key rotation). Tiers: `write` → `GEMINI_MODEL_WRITE` default `gemini-2.5-flash`; `lite` → `GEMINI_MODEL_LITE` default `gemini-2.5-flash-lite`. Limits `GEMINI_RPM_WRITE` default 8, `GEMINI_RPM_LITE` default 12.
-- Temperatures: classify ≤ 0.3, write ≤ 0.7, judge 0.
+- Groq: `GROQ_API_KEY` from env, one key only (no key rotation). Free plan per model: 30 RPM, 1 000 RPD, 8 000 TPM, 200 000 TPD (Groq docs 2026-12-04; real values on console.groq.com/settings/limits).
+- Tiers → models (env-overridable): `write` → `GROQ_MODEL_WRITE` default `openai/gpt-oss-120b`; `lite` (judge, classify) → `GROQ_MODEL_LITE` default `openai/gpt-oss-20b`; `fallback` → `GROQ_MODEL_FALLBACK` default `qwen/qwen3.8-27b` (preview, used only when the tier model returns 429 after retries or 5xx). All three support strict JSON Schema. `llama-3.*` is not used: JSON Object mode only.
+- Limiter defaults per model: `GROQ_RPM` 25, `GROQ_TPM` 7 000 (margin under 8 000). Token cost estimated as `ceil(chars / 3)` for input + `max_completion_tokens`, then corrected from `x-ratelimit-remaining-tokens`.
+- Strict schemas: every property in `required`, `additionalProperties: false`; optional = union with null.
+- Temperatures: classify ≤ 0.3, write ≤ 0.7, judge 0. Prompts per call ≤ 5 000 tokens so one call fits the 8 000 TPM window with its answer.
 - Max 2 AI fix rounds; JSON parse retry max 2 (G-03).
 - Prompts live in `apps/api/prompts/*.md`, never inline.
 - Never log or print the API key.
@@ -28,7 +31,7 @@
 1. **"nhất" inside legitimate words** ("nhất định", "thống nhất", "ít nhất 3 cuộn", "nhất là") must not trip WR-14, while "tốt nhất", "rẻ nhất", "duy nhất", "số 1" must. Test in Task 3.
 2. **Decomposed Vietnamese input** (NFD "tóm lại") must still hit WR-08. Test in Task 1 and Task 3.
 3. **Same number, different spelling** ("0,5 mm" in text vs "0.5mm" in source) must pass WR-02; "0,6 mm" must fail. Test in Task 4.
-4. **Gemini 429 with `retryDelay`, and SAFETY/empty candidate** → wait and retry for 429 (max 5), fail-closed with a clear error for SAFETY/empty. Test in Task 5.
+4. **Groq 429 with `retry-after`, a 400 "does not match the expected schema", and an empty `content`** → 429: wait `retry-after` s and retry (max 5) then fallback model; schema 400 and empty: fail-closed, counted as a parse failure for G-03 retry. Test in Task 5.
 5. **Judge returns a quote that is not in the text** → finding dropped; judge returns garbage → `CHECK_ERROR`, not a pass. Test in Task 7.
 
 ---
@@ -194,38 +197,42 @@ it('EX-05 rejects style attribute and <script>', …);
 
 ---
 
-### Task 5: Lớp gọi Gemini có giới hạn tốc độ
+### Task 5: Lớp gọi Groq có giới hạn tốc độ
 
-**Files:** Create `apps/api/src/llm/llm.type.ts`, `llm/gemini.provider.ts`, `llm/rate-limiter.ts`. Modify `apps/api/src/config/env.ts`, `apps/api/.env.example`. Tests `llm/gemini.provider.spec.ts`, `llm/rate-limiter.spec.ts`, extend `config/env.spec.ts`.
+**Files:** Create `apps/api/src/llm/llm.type.ts`, `llm/groq.provider.ts`, `llm/rate-limiter.ts`, `llm/strict-schema.ts`. Modify `apps/api/src/config/env.ts`, `apps/api/.env.example`. Tests `llm/groq.provider.spec.ts`, `llm/rate-limiter.spec.ts`, `llm/strict-schema.spec.ts`, extend `config/env.spec.ts`.
 
 **Interfaces — Produces:**
 - `type ModelTier = 'write' | 'lite'`
-- `type LlmRequest = { tier: ModelTier; system: string; prompt: string; jsonSchema: object; temperature: number }`
+- `type LlmRequest = { tier: ModelTier; system: string; prompt: string; schemaName: string; jsonSchema: object; temperature: number; maxOutputTokens: number }`
 - `type LlmResponse = { text: string; model: string; inputTokens?: number; outputTokens?: number }`
 - `interface LlmProvider { generate(req: LlmRequest): Promise<LlmResponse> }`
-- `class LlmError extends Error { code: 'RATE_LIMITED' | 'BLOCKED' | 'EMPTY' | 'HTTP' }`
-- `class RateLimiter { constructor(rpm: number, now?: () => number, sleep?: (ms: number) => Promise<void>); acquire(): Promise<void> }` — sliding 60 s window.
-- `class GeminiProvider implements LlmProvider { constructor(env: Env, fetchImpl?: typeof fetch, sleep?: (ms) => Promise<void>) }` — POST `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`, header `x-goog-api-key`, body `systemInstruction`, `contents`, `generationConfig: { temperature, responseMimeType: 'application/json', responseJsonSchema }`. On 429: read `retryDelay` from `error.details[].retryDelay` (e.g. `"7s"`), default 2^attempt s, max 5 attempts → `LlmError('RATE_LIMITED')`. `finishReason` `SAFETY`/`BLOCKLIST`/`PROHIBITED_CONTENT` or `promptFeedback.blockReason` → `BLOCKED`. No text → `EMPTY`. Other non-2xx → `HTTP` with status (never the key).
-- `Env` gains `GEMINI_API_KEY: string` (required, min 20), `GEMINI_MODEL_WRITE`, `GEMINI_MODEL_LITE`, `GEMINI_RPM_WRITE`, `GEMINI_RPM_LITE` with the Global Constraints defaults.
+- `class LlmError extends Error { code: 'RATE_LIMITED' | 'SCHEMA' | 'EMPTY' | 'HTTP' }`
+- `class RateLimiter { constructor(opts: { rpm: number; tpm: number }, now?: () => number, sleep?: (ms: number) => Promise<void>); acquire(tokens: number): Promise<void>; correct(remainingTokens: number, resetMs: number): void }` — sliding 60 s window on both requests and tokens; one limiter per model id.
+- `toStrictSchema(zodSchema): object` — `z.toJSONSchema` then force `additionalProperties: false` and all keys `required` on every object.
+- `class GroqProvider implements LlmProvider { constructor(env: Env, fetchImpl?: typeof fetch, sleep?: (ms: number) => Promise<void>) }` — POST `https://api.groq.com/openai/v1/chat/completions`, header `Authorization: Bearer <key>`, body `{ model, messages: [system, user], temperature, max_completion_tokens, response_format: { type: 'json_schema', json_schema: { name, strict: true, schema } } }`. 429 → sleep `retry-after` s (default 2^attempt s), max 5, then one try on `GROQ_MODEL_FALLBACK`, then `LlmError('RATE_LIMITED')`. 5xx → straight to fallback once. 400 whose body mentions schema → `SCHEMA`. Empty `choices[0].message.content` → `EMPTY`. Other non-2xx → `HTTP` with status only (never the key or headers). After each response call `limiter.correct()` from `x-ratelimit-remaining-tokens` / `x-ratelimit-reset-tokens` (format like `7.66s`, `2m59.56s`).
+- `Env` gains `GROQ_API_KEY` (required, min 20), `GROQ_MODEL_WRITE`, `GROQ_MODEL_LITE`, `GROQ_MODEL_FALLBACK`, `GROQ_RPM`, `GROQ_TPM` with the Global Constraints defaults.
 
-- [ ] **Step 1: Failing tests (fake fetch, fake sleep recording ms)**
+- [ ] **Step 1: Failing tests (fake fetch, fake clock, fake sleep recording ms)**
 
 ```ts
-it('limiter waits once the window is full', …);           // rpm 2, 3rd acquire sleeps until window frees
-it('sends key in header, not in URL', …);
-it('routes tier lite to GEMINI_MODEL_LITE', …);
-it('honours retryDelay on 429 then succeeds', async () => { /* 429 with retryDelay "7s", then 200 */ expect(sleeps).toContain(7000); });
-it('gives up after 5 x 429 with RATE_LIMITED', …);
-it('maps finishReason SAFETY to BLOCKED', …);
-it('maps empty candidates to EMPTY', …);
+it('limiter blocks on tokens before requests', …);        // tpm 7000: two 4000-token acquires → second sleeps
+it('limiter.correct shrinks the budget from headers', …);
+it('parses reset durations like 2m59.56s', …);
+it('toStrictSchema marks every key required and closes objects', …);
+it('sends Bearer key in header and strict json_schema', …);
+it('routes tier lite to GROQ_MODEL_LITE', …);
+it('honours retry-after on 429 then succeeds', async () => { expect(sleeps).toContain(7000); });
+it('falls back to GROQ_MODEL_FALLBACK after 5 x 429', …);
+it('maps schema 400 to SCHEMA and empty content to EMPTY', …);
 it('error message never contains the key', …);
-it('loadEnv requires GEMINI_API_KEY and applies model defaults', …);
+it('loadEnv requires GROQ_API_KEY and applies model defaults', …);
 ```
 
-- [ ] **Step 2:** `npm test -w @seo/api -- gemini rate-limiter env` → FAIL.
-- [ ] **Step 3:** Implement. Add the new keys (empty values) to `.env.example` with a comment linking https://aistudio.google.com/apikey.
+- [ ] **Step 2:** `npm test -w @seo/api -- groq rate-limiter strict-schema env` → FAIL.
+- [ ] **Step 3:** Implement. `.env.example`: add the GROQ_* keys (key empty) with a comment linking https://console.groq.com/keys. Remove the unused `GEMINI_API_KEY` requirement (keep the line commented as a future option).
 - [ ] **Step 4:** → PASS.
-- [ ] **Step 5:** Commit `feat(llm): rate-limited Gemini provider`.
+- [ ] **Step 5: Vietnamese smoke (real key, ~3 calls, after the user adds `GROQ_API_KEY`).** Ask each of the three models for one 80-word Vietnamese product paragraph about màng PE in strict JSON `{ "doan": string }`. Record in the ledger: valid JSON yes/no, Vietnamese diacritics correct yes/no. A model that fails is replaced in its tier by the next one that passes (ruling to ledger).
+- [ ] **Step 6:** Commit `feat(llm): rate-limited Groq provider`.
 
 ---
 
@@ -243,7 +250,7 @@ it('loadEnv requires GEMINI_API_KEY and applies model defaults', …);
     - `jsonSchema` from `z.toJSONSchema(schema)`.
     - Parse JSON + `schema.parse`; on failure retry with the zod error appended, max 2 retries; then throw.
     - Writes one `ai_calls` row per attempt, success or not (ME-06).
-  - `LlmModule` (global) providing `LLM_PROVIDER` (GeminiProvider) and `AiCallService`.
+  - `LlmModule` (global) providing `LLM_PROVIDER` (GroqProvider) and `AiCallService`.
 
 - [ ] **Step 1: Failing tests (fake provider, in-memory SQLite with migrations)**
 
@@ -269,7 +276,7 @@ it('logs ruleSetVersion and promptVersion', …);
 - Consumes: Tasks 2, 6.
 - Produces:
   - `judgeRuleTexts: Record<string, string>` — Vietnamese one-line definitions for the J-only and C+J writing rules: WR-10, WR-11, WR-12, WR-15, WR-21, WR-22, WR-26, WR-28, WR-36, WR-37, WR-40, WR-42, WR-43, WR-44, WR-46, WR-47, G-04, G-17 (text copied from the spec table).
-  - `judge(ai: AiCallService, ruleIds: string[], text: string, sources: SourceRecord[], ruleSetVersion: string): Promise<Finding[]>` — tier `lite`, temperature 0, schema `{ findings: { ruleId: string; quote: string; message: string }[] }`. Drops findings whose `ruleId` is not in `ruleIds` or whose `quote` (NFC) is not a substring of `text` (NFC) or is over 20 words. Level taken from the rule's spec level. Any thrown error → one `CHECK_ERROR` finding per requested rule.
+  - `judge(ai: AiCallService, ruleIds: string[], text: string, sources: SourceRecord[], ruleSetVersion: string): Promise<Finding[]>` — tier `lite`, temperature 0, `maxOutputTokens` 1 500, schema `{ findings: { ruleId: string; quote: string; message: string }[] }`. Drops findings whose `ruleId` is not in `ruleIds` or whose `quote` (NFC) is not a substring of `text` (NFC) or is over 20 words. Level taken from the rule's spec level. Any thrown error → one `CHECK_ERROR` finding per requested rule.
   - `runWithFixes<I>(opts: { input: I; rules: Rule<I>[]; judgeIds: string[]; cfg: RuleConfig; textOf: (i: I) => string; fix: (i: I, findings: Finding[]) => Promise<I>; judgeFn: (ids: string[], text: string) => Promise<Finding[]>; maxFixes?: number }): Promise<{ output: I; report: RuleReport; rounds: number }>` — runs C rules, then judge only if C passed; on failure calls `fix` up to `maxFixes` (default 2); a round whose finding count rises over the previous round counts as failed (WR-52) and the previous output is kept.
 
 - [ ] **Step 1: Failing tests (fake AiCallService)**
@@ -292,7 +299,7 @@ it('passes after one successful fix', …);
 
 ---
 
-### Task 8: Endpoint chấm thử, bộ mẫu judge, chạy thật với Gemini
+### Task 8: Endpoint chấm thử, bộ mẫu judge, chạy thật với Groq
 
 **Files:** Create `apps/api/src/rules/rules.controller.ts`, `rules/rules.module.ts`, `apps/api/src/rules/judge/golden/*.json`, `apps/api/scripts/judge-eval.ts`. Modify `apps/api/src/app.module.ts`, `apps/api/package.json` (script `judge:eval`), `packages/shared/src/rules.schema.ts` + export. Test `rules/rules.controller.spec.ts`.
 
@@ -301,12 +308,12 @@ it('passes after one successful fix', …);
 - Produces:
   - `@seo/shared`: `FindingSchema`, `RuleReportSchema` (match Task 2 types), `ArticleCheckRequestSchema = { draft, outline?, sources?, competitorTexts?, useJudge?: boolean }`.
   - `POST /rules/check` → `RuleReport`. Runs surface rules always, structure rules when `outline` is given, judge when `useJudge` is true.
-  - `npm run judge:eval -w @seo/api` — for each golden file `{ ruleId, text, violates: boolean }` (≥ 5 violating + ≥ 5 clean for WR-12, WR-42, WR-43, WR-44, WR-36 to start), calls the real judge and prints accuracy per rule; exits 1 if any rule < 90% (ME-02).
+  - `npm run judge:eval -w @seo/api` — for each golden file `{ ruleId, text, violates: boolean }` (≥ 5 violating + ≥ 5 clean for WR-12, WR-42, WR-43, WR-44, WR-36 to start), calls the real judge (spread over minutes by the limiter; ~100 calls stay under 1 000 RPD) and prints accuracy per rule; exits 1 if any rule < 90% (ME-02).
 
 - [ ] **Step 1: Failing test** — controller with real rules and a fake judge: clean draft → `passed: true`; draft containing "Hãy cùng tìm hiểu" → `passed: false` with a WR-08 finding; request without draft → 400.
 - [ ] **Step 2:** `npm test -w @seo/api -- rules.controller` → FAIL.
 - [ ] **Step 3:** Implement controller, module, shared schemas, golden files (Vietnamese, product-copy register, written by hand), eval script.
 - [ ] **Step 4:** `npm test` (whole repo) → PASS; `npm run typecheck` and `npm run lint` → 0 errors.
-- [ ] **Step 5: Live check (real Gemini, costs a few free calls).** Start the API, then `POST /api/be/rules/check` through the web proxy with a deliberately sloppy Gemini-style paragraph ("Trong thời đại ngày nay, màng PE đóng vai trò quan trọng… Tóm lại, …") and `useJudge: true`. Expected: `passed: false`, findings for WR-08 and at least one judge rule, each with a quote present in the text; `ai_calls` has new rows; no key in logs.
+- [ ] **Step 5: Live check (real Groq, costs a few free calls).** Start the API, then `POST /api/be/rules/check` through the web proxy with a deliberately sloppy AI-style paragraph ("Trong thời đại ngày nay, màng PE đóng vai trò quan trọng… Tóm lại, …") and `useJudge: true`. Expected: `passed: false`, findings for WR-08 and at least one judge rule, each with a quote present in the text; `ai_calls` has new rows; no key in logs.
 - [ ] **Step 6:** Run `npm run judge:eval -w @seo/api`; record per-rule accuracy in the ledger. Rules under 90% stay `W` until their golden set and prompt are fixed (ruling to ledger).
-- [ ] **Step 7:** Update `CLAUDE.md`: rule engine lives in `apps/api/src/rules`, Gemini adapter in `apps/api/src/llm`, every AI step must call through `AiCallService` + `runWithFixes`. Commit `feat(rules): check endpoint, judge golden set and eval`.
+- [ ] **Step 7:** Update `CLAUDE.md`: rule engine lives in `apps/api/src/rules`, Groq adapter in `apps/api/src/llm`, every AI step must call through `AiCallService` + `runWithFixes`. Commit `feat(rules): check endpoint, judge golden set and eval`.
