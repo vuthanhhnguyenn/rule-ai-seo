@@ -2,16 +2,24 @@ import { judge, JUDGE_RULES } from './judge';
 
 const TEXT =
   'Màng PE quấn tay dày 17 µm. Nhìn chung, đây là giải pháp đóng gói rất đáng tiền.';
+type Call = {
+  tier: string;
+  temperature: number;
+  promptFile: string;
+  ruleSetVersion?: string;
+  vars: Record<string, string>;
+};
 const fakeAi = (result: unknown) => {
-  const calls: any[] = [];
+  const calls: Call[] = [];
   return {
     calls,
-    call: async (o: any) => {
+    call: <T>(o: Call): Promise<T> => {
       calls.push(o);
-      if (result instanceof Error) throw result;
-      return result;
+      return result instanceof Error
+        ? Promise.reject(result)
+        : Promise.resolve(result as T);
     },
-  } as any;
+  };
 };
 
 describe('judge', () => {
