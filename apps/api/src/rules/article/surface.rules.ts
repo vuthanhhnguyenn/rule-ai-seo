@@ -94,7 +94,7 @@ export const surfaceRules: Rule<ArticleDraft>[] = [
     const labelled = text.match(/^\s*[-*]\s+\*\*[^*]+\*\*\s*:/gm) ?? [];
     if (labelled.length >= 2)
       out.push({
-        quote: short(labelled[0]),
+        quote: short(labelled[0] ?? ''),
         message: 'Gạch đầu dòng mở bằng nhãn in đậm',
       });
     return out;
