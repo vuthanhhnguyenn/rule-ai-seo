@@ -461,7 +461,7 @@ Sửa được trong tool, có lịch sử phiên bản:
 
 ## 12. Còn chờ người dùng quyết
 
-- Xưng hô mặc định: "Hupuna"/"chúng tôi" và "bạn"/"quý khách".
+- Đã chốt 2026-12-04: xưng "Hupuna", gọi người đọc là "bạn".
 - Thêm hoặc bớt cụm trong Phụ lục A.
 - Chọn 1–3 bài cũ làm bài mẫu giọng văn (WR-51).
 - Nhờ người phụ trách pháp lý kiểm lại phần Luật Quảng cáo (WR-14, WR-28, WR-29).
