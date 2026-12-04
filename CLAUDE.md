@@ -84,6 +84,7 @@ Hai chế độ chạy: chạy một mạch A tới C (AI tự quyết ở bư�
 - Prompt để trong file riêng (ví dụ `prompts/`), không viết cứng rải rác trong code.
 - Dùng prompt caching / batch khi provider hỗ trợ để giảm chi phí.
 
+- Bộ máy RULE ở `apps/api/src/rules` (luật code, judge, vòng sửa), lớp gọi AI ở `apps/api/src/llm` (chuẩn OpenAI, Groq rồi OpenRouter). Mọi bước có AI phải gọi qua `AiCallService` và `runWithFixes`, prompt để ở `apps/api/prompts/`. Thử bộ rule: `POST /rules/check`. Đo judge: `npm run judge:eval -w @seo/api`.
 - Mọi bước có AI phải đi qua bộ RULE: `docs/superpowers/specs/2026-12-03-ai-rules-design.md` (bản nháp, chờ duyệt). Làm feature này sau base, trước giai đoạn C.
 
 ## Quy ước sửa kết quả AI
