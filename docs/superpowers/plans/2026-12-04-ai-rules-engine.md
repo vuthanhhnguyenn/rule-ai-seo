@@ -4,7 +4,7 @@
 
 **Goal:** Build the rule engine (normalisation, code checks, judge, fix loop, logging) and a rate-limited LLM adapter for Groq (free plan), so every later AI step plugs into the same fail-closed pipeline.
 
-**Architecture:** Pure TypeScript in `apps/api/src/rules/` (no Nest inside checks) and `apps/api/src/llm/`. Rules are plain objects `{ id, level, enforce, check }` run by a fail-closed runner. Groq is OpenAI-compatible: `fetch` (no SDK) to `/openai/v1/chat/completions` with `response_format: { type: 'json_schema', json_schema: { strict: true } }` built from zod. A per-model limiter on requests **and tokens** plus `retry-after` handling keeps one free key within quota. Each task tier maps to a different model, so each tier uses that model's own free quota. The provider interface stays generic so Gemini can be added back later. Step-specific rules (KW, FI, CL, MP, PR, TY, CO, OP, KB, XA) are **out of scope**: each lands with its step's feature plan, using this engine.
+**Architecture:** Pure TypeScript in `apps/api/src/rules/` (no Nest inside checks) and `apps/api/src/llm/`. Rules are plain objects `{ id, level, enforce, check }` run by a fail-closed runner. Groq is OpenAI-compatible: `fetch` (no SDK) to `/openai/v1/chat/completions` with `response_format: { type: 'json_schema', json_schema: { strict: true } }` built from zod. One `OpenAiCompatProvider` class serves every provider by base URL; a `ProviderChain` tries Groq then OpenRouter. Per provider+model limiters on requests **and tokens** plus `retry-after` handling keep each free key within quota. Step-specific rules (KW, FI, CL, MP, PR, TY, CO, OP, KB, XA) are **out of scope**: each lands with its step's feature plan, using this engine.
 
 **Tech Stack:** existing Nest 11, zod 4 (`z.toJSONSchema`), Drizzle/SQLite, Jest. No new dependency.
 
@@ -16,9 +16,10 @@
 - Text is NFC-normalised before any check; "từ" = whitespace-separated syllable; numbers normalised (`0,5`=`0.5`, no space before unit, `micron`=`µm`=`micromet`).
 - Rule ids are stable; never renumber. Levels: `H` (never skippable), `B`, `W`.
 - Voice is fixed: self = "Hupuna", reader = "bạn".
-- Groq: `GROQ_API_KEY` from env, one key only (no key rotation). Free plan per model: 30 RPM, 1 000 RPD, 8 000 TPM, 200 000 TPD (Groq docs 2026-12-04; real values on console.groq.com/settings/limits).
-- Tiers → models (env-overridable): `write` → `GROQ_MODEL_WRITE` default `openai/gpt-oss-120b`; `lite` (judge, classify) → `GROQ_MODEL_LITE` default `openai/gpt-oss-20b`; `fallback` → `GROQ_MODEL_FALLBACK` default `qwen/qwen3.8-27b` (preview, used only when the tier model returns 429 after retries or 5xx). All three support strict JSON Schema. `llama-3.*` is not used: JSON Object mode only.
-- Limiter defaults per model: `GROQ_RPM` 25, `GROQ_TPM` 7 000 (margin under 8 000). Token cost estimated as `ceil(chars / 3)` for input + `max_completion_tokens`, then corrected from `x-ratelimit-remaining-tokens`.
+- Providers are OpenAI-compatible and tried **in order** (user decision 2026-12-04): Groq first, OpenRouter second. Each has its own key (`GROQ_API_KEY`, `OPENROUTER_API_KEY`); a provider whose key is empty is skipped. No key rotation inside a provider.
+- Groq free plan per model: 30 RPM, 1 000 RPD, 8 000 TPM, 200 000 TPD. OpenRouter free: 20 RPM, 50 RPD (1 000 after a one-time $10 top-up).
+- Tier → model per provider (env-overridable): Groq `write` `openai/gpt-oss-120b`, `lite` `openai/gpt-oss-20b`; OpenRouter `write` and `lite` `google/gemma-4-31b-it:free`. `llama-3.*` not used (no strict JSON Schema).
+- Limiter per provider+model: Groq 25 RPM / 7 000 TPM; OpenRouter 18 RPM / 45 per day. Token cost estimated as `ceil(chars / 3)` + `max_completion_tokens`, corrected from `x-ratelimit-remaining-tokens` when present.
 - Strict schemas: every property in `required`, `additionalProperties: false`; optional = union with null.
 - Temperatures: classify ≤ 0.3, write ≤ 0.7, judge 0. Prompts per call ≤ 5 000 tokens so one call fits the 8 000 TPM window with its answer.
 - Max 2 AI fix rounds; JSON parse retry max 2 (G-03).
@@ -31,7 +32,7 @@
 1. **"nhất" inside legitimate words** ("nhất định", "thống nhất", "ít nhất 3 cuộn", "nhất là") must not trip WR-14, while "tốt nhất", "rẻ nhất", "duy nhất", "số 1" must. Test in Task 3.
 2. **Decomposed Vietnamese input** (NFD "tóm lại") must still hit WR-08. Test in Task 1 and Task 3.
 3. **Same number, different spelling** ("0,5 mm" in text vs "0.5mm" in source) must pass WR-02; "0,6 mm" must fail. Test in Task 4.
-4. **Groq 429 with `retry-after`, a 400 "does not match the expected schema", and an empty `content`** → 429: wait `retry-after` s and retry (max 5) then fallback model; schema 400 and empty: fail-closed, counted as a parse failure for G-03 retry. Test in Task 5.
+4. **429 with `retry-after`, a 400 "does not match the expected schema", and an empty `content`** → 429: wait `retry-after` s and retry (max 5) then next provider; schema 400 and empty: fail-closed, counted as a parse failure for G-03 retry. Test in Task 5.
 5. **Judge returns a quote that is not in the text** → finding dropped; judge returns garbage → `CHECK_ERROR`, not a pass. Test in Task 7.
 
 ---
@@ -197,9 +198,9 @@ it('EX-05 rejects style attribute and <script>', …);
 
 ---
 
-### Task 5: Lớp gọi Groq có giới hạn tốc độ
+### Task 5: Lớp gọi AI kiểu OpenAI, Groq trước OpenRouter sau
 
-**Files:** Create `apps/api/src/llm/llm.type.ts`, `llm/groq.provider.ts`, `llm/rate-limiter.ts`, `llm/strict-schema.ts`. Modify `apps/api/src/config/env.ts`, `apps/api/.env.example`. Tests `llm/groq.provider.spec.ts`, `llm/rate-limiter.spec.ts`, `llm/strict-schema.spec.ts`, extend `config/env.spec.ts`.
+**Files:** Create `apps/api/src/llm/llm.type.ts`, `llm/openai-compat.provider.ts`, `llm/provider-chain.ts`, `llm/providers.config.ts`, `llm/rate-limiter.ts`, `llm/strict-schema.ts`. Modify `apps/api/src/config/env.ts`, `apps/api/.env.example`. Tests `llm/openai-compat.provider.spec.ts`, `llm/provider-chain.spec.ts`, `llm/rate-limiter.spec.ts`, `llm/strict-schema.spec.ts`, extend `config/env.spec.ts`.
 
 **Interfaces — Produces:**
 - `type ModelTier = 'write' | 'lite'`
@@ -209,8 +210,11 @@ it('EX-05 rejects style attribute and <script>', …);
 - `class LlmError extends Error { code: 'RATE_LIMITED' | 'SCHEMA' | 'EMPTY' | 'HTTP' }`
 - `class RateLimiter { constructor(opts: { rpm: number; tpm: number }, now?: () => number, sleep?: (ms: number) => Promise<void>); acquire(tokens: number): Promise<void>; correct(remainingTokens: number, resetMs: number): void }` — sliding 60 s window on both requests and tokens; one limiter per model id.
 - `toStrictSchema(zodSchema): object` — `z.toJSONSchema` then force `additionalProperties: false` and all keys `required` on every object.
-- `class GroqProvider implements LlmProvider { constructor(env: Env, fetchImpl?: typeof fetch, sleep?: (ms: number) => Promise<void>) }` — POST `https://api.groq.com/openai/v1/chat/completions`, header `Authorization: Bearer <key>`, body `{ model, messages: [system, user], temperature, max_completion_tokens, response_format: { type: 'json_schema', json_schema: { name, strict: true, schema } } }`. 429 → sleep `retry-after` s (default 2^attempt s), max 5, then one try on `GROQ_MODEL_FALLBACK`, then `LlmError('RATE_LIMITED')`. 5xx → straight to fallback once. 400 whose body mentions schema → `SCHEMA`. Empty `choices[0].message.content` → `EMPTY`. Other non-2xx → `HTTP` with status only (never the key or headers). After each response call `limiter.correct()` from `x-ratelimit-remaining-tokens` / `x-ratelimit-reset-tokens` (format like `7.66s`, `2m59.56s`).
-- `Env` gains `GROQ_API_KEY` (required, min 20), `GROQ_MODEL_WRITE`, `GROQ_MODEL_LITE`, `GROQ_MODEL_FALLBACK`, `GROQ_RPM`, `GROQ_TPM` with the Global Constraints defaults.
+- `type ProviderConfig = { name: 'groq' | 'openrouter'; baseUrl: string; apiKey: string; models: Record<ModelTier, string>; rpm: number; tpm?: number; rpd?: number; extraBody?: object }` — Groq base `https://api.groq.com/openai/v1`; OpenRouter base `https://openrouter.ai/api/v1`, `extraBody: { provider: { require_parameters: true } }`.
+- `providersFromEnv(env: Env): ProviderConfig[]` — order Groq, OpenRouter; skips empty keys; throws `Error('Chưa có API key AI nào')` when none.
+- `class OpenAiCompatProvider implements LlmProvider { constructor(cfg: ProviderConfig, fetchImpl?: typeof fetch, sleep?: (ms: number) => Promise<void>) }` — POST `${baseUrl}/chat/completions`, `Authorization: Bearer`, body `{ model, messages: [system, user], temperature, max_completion_tokens, response_format: { type: 'json_schema', json_schema: { name, strict: true, schema } }, ...extraBody }`. 429 → sleep `retry-after` s (default 2^attempt s), max 3, then `RATE_LIMITED`. 400 mentioning schema → `SCHEMA`. Empty content → `EMPTY`. 5xx/other → `HTTP` with status only (never key or headers). Corrects its limiter from `x-ratelimit-remaining-tokens` / `x-ratelimit-reset-tokens` (`7.66s`, `2m59.56s`).
+- `class ProviderChain implements LlmProvider { constructor(providers: LlmProvider[]) }` — tries in order; moves on only for `RATE_LIMITED` and `HTTP` (5xx); `SCHEMA`/`EMPTY` are returned to the caller (G-03 retry decides). `LlmResponse.model` is `provider/model`.
+- `Env` gains `GROQ_API_KEY`, `OPENROUTER_API_KEY` (both optional strings, default ''), `GROQ_MODEL_WRITE`, `GROQ_MODEL_LITE`, `OPENROUTER_MODEL_WRITE`, `OPENROUTER_MODEL_LITE` with the Global Constraints defaults. `GEMINI_API_KEY` no longer read.
 
 - [ ] **Step 1: Failing tests (fake fetch, fake clock, fake sleep recording ms)**
 
@@ -220,19 +224,23 @@ it('limiter.correct shrinks the budget from headers', …);
 it('parses reset durations like 2m59.56s', …);
 it('toStrictSchema marks every key required and closes objects', …);
 it('sends Bearer key in header and strict json_schema', …);
+it('adds extraBody for OpenRouter', …);
+it('providersFromEnv orders groq then openrouter and skips empty keys', …);
+it('chain moves to openrouter on RATE_LIMITED', …);
+it('chain does not move on SCHEMA', …);
 it('routes tier lite to GROQ_MODEL_LITE', …);
 it('honours retry-after on 429 then succeeds', async () => { expect(sleeps).toContain(7000); });
-it('falls back to GROQ_MODEL_FALLBACK after 5 x 429', …);
+it('gives RATE_LIMITED after 3 x 429', …);
 it('maps schema 400 to SCHEMA and empty content to EMPTY', …);
 it('error message never contains the key', …);
-it('loadEnv requires GROQ_API_KEY and applies model defaults', …);
+it('loadEnv applies model defaults and allows empty AI keys', …);
 ```
 
-- [ ] **Step 2:** `npm test -w @seo/api -- groq rate-limiter strict-schema env` → FAIL.
-- [ ] **Step 3:** Implement. `.env.example`: add the GROQ_* keys (key empty) with a comment linking https://console.groq.com/keys. Remove the unused `GEMINI_API_KEY` requirement (keep the line commented as a future option).
+- [ ] **Step 2:** `npm test -w @seo/api -- openai-compat provider-chain rate-limiter strict-schema env` → FAIL.
+- [ ] **Step 3:** Implement. `.env.example`: add GROQ_* and OPENROUTER_* keys (empty) with links https://console.groq.com/keys and https://openrouter.ai/keys.
 - [ ] **Step 4:** → PASS.
-- [ ] **Step 5: Vietnamese smoke (real key, ~3 calls, after the user adds `GROQ_API_KEY`).** Ask each of the three models for one 80-word Vietnamese product paragraph about màng PE in strict JSON `{ "doan": string }`. Record in the ledger: valid JSON yes/no, Vietnamese diacritics correct yes/no. A model that fails is replaced in its tier by the next one that passes (ruling to ledger).
-- [ ] **Step 6:** Commit `feat(llm): rate-limited Groq provider`.
+- [ ] **Step 5: Vietnamese smoke (real key, ~3 calls, after the user adds `GROQ_API_KEY`).** Ask each configured provider+model (Groq write, Groq lite, OpenRouter) for one 80-word Vietnamese product paragraph about màng PE in strict JSON `{ "doan": string }`. Record in the ledger: valid JSON yes/no, Vietnamese diacritics correct yes/no. A model that fails is replaced in its tier by the next one that passes (ruling to ledger).
+- [ ] **Step 6:** Commit `feat(llm): OpenAI-compatible provider chain (Groq, OpenRouter)`.
 
 ---
 
@@ -250,7 +258,7 @@ it('loadEnv requires GROQ_API_KEY and applies model defaults', …);
     - `jsonSchema` from `z.toJSONSchema(schema)`.
     - Parse JSON + `schema.parse`; on failure retry with the zod error appended, max 2 retries; then throw.
     - Writes one `ai_calls` row per attempt, success or not (ME-06).
-  - `LlmModule` (global) providing `LLM_PROVIDER` (GroqProvider) and `AiCallService`.
+  - `LlmModule` (global) providing `LLM_PROVIDER` (ProviderChain from providersFromEnv) and `AiCallService`.
 
 - [ ] **Step 1: Failing tests (fake provider, in-memory SQLite with migrations)**
 
