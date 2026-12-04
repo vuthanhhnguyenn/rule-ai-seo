@@ -1,15 +1,10 @@
 import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { ApiKeyGuard } from './api-key.guard';
-import type { Env } from '../config/env';
+import { loadEnv, type Env } from '../config/env';
 
 const key = 'k'.repeat(32);
 
-const env: Env = {
-  PORT: 4000,
-  API_KEY: key,
-  DATABASE_PATH: './data/app.db',
-  REDIS_URL: 'redis://localhost:6379',
-};
+const env: Env = loadEnv({ API_KEY: key });
 
 type FakeRequest = {
   headers: Record<string, string | undefined>;

@@ -9,6 +9,16 @@ describe('loadEnv', () => {
       API_KEY: key,
       DATABASE_PATH: './data/app.db',
       REDIS_URL: 'redis://localhost:6379',
+      CLAUDE_API: '',
+      CLAUDE_BASE_URL: 'https://hhtechapi.com',
+      CLAUDE_MODEL_WRITE: 'claude-haiku-5-5',
+      CLAUDE_MODEL_LITE: 'claude-haiku-5-5',
+      GROQ_API_KEY: '',
+      OPENROUTER_API_KEY: '',
+      GROQ_MODEL_WRITE: 'openai/gpt-oss-120b',
+      GROQ_MODEL_LITE: 'openai/gpt-oss-20b',
+      OPENROUTER_MODEL_WRITE: 'nvidia/nemotron-3.5-super-vl:free',
+      OPENROUTER_MODEL_LITE: 'nvidia/nemotron-3.5-super-vl:free',
     });
   });
 

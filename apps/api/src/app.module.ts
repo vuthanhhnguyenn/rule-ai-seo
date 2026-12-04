@@ -5,7 +5,9 @@ import { ENV, loadEnv } from './config/env';
 import { DbModule } from './db/db.module';
 import { HealthModule } from './health/health.module';
 import { JobsModule } from './jobs/jobs.module';
+import { LlmModule } from './llm/llm.module';
 import { RedisModule } from './redis/redis.module';
+import { RulesModule } from './rules/rules.module';
 
 @Global()
 @Module({
@@ -15,7 +17,15 @@ import { RedisModule } from './redis/redis.module';
 class EnvModule {}
 
 @Module({
-  imports: [EnvModule, DbModule, RedisModule, HealthModule, JobsModule],
+  imports: [
+    EnvModule,
+    DbModule,
+    RedisModule,
+    HealthModule,
+    JobsModule,
+    LlmModule,
+    RulesModule,
+  ],
   providers: [{ provide: APP_GUARD, useClass: ApiKeyGuard }],
 })
 export class AppModule {}
