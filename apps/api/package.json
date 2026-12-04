@@ -21,7 +21,8 @@
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "db:generate": "drizzle-kit generate",
-    "llm:smoke": "ts-node --transpile-only scripts/llm-smoke.ts"
+    "llm:smoke": "ts-node --transpile-only scripts/llm-smoke.ts",
+    "judge:eval": "ts-node --transpile-only scripts/judge-eval.ts"
   },
   "dependencies": {
     "@nestjs/bullmq": "^12.0.2",
